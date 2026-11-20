@@ -1,0 +1,10 @@
+import streamlit as st
+import pandas as pd
+
+st.set_page_config(page_title="Análise de Custos de Seguro Saúde (Insurance)")
+st.title("Análise de Custos de Seguro Saúde (Insurance)")
+
+dados = [{"age": 18, "charges": 488949.011389}, {"age": 19, "charges": 662857.83475}, {"age": 20, "charges": 294631.23435}, {"age": 21, "charges": 132453.00123}, {"age": 22, "charges": 280362.11845}, {"age": 23, "charges": 347754.96111}, {"age": 24, "charges": 298144.44694}, {"age": 25, "charges": 275474.2287}, {"age": 26, "charges": 171747.10864}, {"age": 27, "charges": 341171.6482}, {"age": 28, "charges": 253937.2518}, {"age": 29, "charges": 281614.28563}, {"age": 30, "charges": 343415.97967000003}, {"age": 31, "charges": 275318.47548}, {"age": 32, "charges": 239727.80756}, {"age": 33, "charges": 321139.85767}, {"age": 34, "charges": 301951.73114}, {"age": 35, "charges": 282679.55078}, {"age": 36, "charges": 305111.90345}, {"age": 37, "charges": 450497.79693}, {"age": 38, "charges": 202568.34185}, {"age": 39, "charges": 294456.07363}, {"age": 40, "charges": 317850.78537}, {"age": 41, "charges": 260651.13254}, {"age": 42, "charges": 352648.04406}, {"age": 43, "charges": 520216.52363999997}, {"age": 44, "charges": 428203.70785}, {"age": 45, "charges": 430075.79583}, {"age": 46, "charges": 415935.12852}, {"age": 47, "charges": 511965.9882}, {"age": 48, "charges": 424342.51291}, {"age": 49, "charges": 355488.1754}, {"age": 50, "charges": 454227.09572}, {"age": 51, "charges": 454785.42015}, {"age": 52, "charges": 529431.82186}, {"age": 53, "charges": 448586.06114}, {"age": 54, "charges": 525239.30131}, {"age": 55, "charges": 420278.1827}, {"age": 56, "charges": 390663.41175}, {"age": 57, "charges": 427626.8165}, {"age": 58, "charges": 346973.20279}, {"age": 59, "charges": 472396.73829}, {"age": 60, "charges": 505526.62567}, {"age": 61, "charges": 506562.525}, {"age": 62, "charges": 440768.70119}, {"age": 63, "charges": 457354.9646}, {"age": 64, "charges": 512061.67842}]
+df = pd.DataFrame(dados).set_index("age")
+
+st.bar_chart(df["charges"], x_label="age", y_label="charges")

@@ -1,0 +1,13 @@
+departamento,cargo,salario,tempo_empresa_anos,satisfacao,avaliacao_desempenho
+Engenharia,Engenheiro Pleno,11500,3.5,4.2,4.5
+Engenharia,Engenheiro Sênior,16800,6.0,4.5,4.8
+Engenharia,Tech Lead,21000,8.2,4.1,4.7
+Produto,Product Manager,15200,4.1,4.3,4.6
+Produto,UX Designer,10800,2.8,4.6,4.4
+Vendas,Executivo de Contas,9200,2.0,3.8,4.1
+Vendas,Gerente Comercial,17500,5.5,4.0,4.5
+Marketing,Analista de Marketing,7800,1.9,4.1,4.0
+Marketing,Coordenador de Marketing,12400,4.4,3.9,4.3
+Financeiro,Analista Financeiro,8600,3.1,3.7,4.2
+Financeiro,Controller,14900,6.3,4.2,4.6
+RH,Business Partner,9900,3.7,4.4,4.5

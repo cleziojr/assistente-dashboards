@@ -1,86 +1,180 @@
+from __future__ import annotations
+
+import re
 import sys
 from pathlib import Path
+from typing import Any
 
-# Garante que a pasta raiz do projeto está no PYTHONPATH
-sys.path.append(str(Path(__file__).resolve().parents[1]))
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
-from langchain_core.messages import HumanMessage
-from langchain_core.prompts import ChatPromptTemplate
-from langgraph.graph import StateGraph, START, END
-
-from src.schemas import AgentState, init_graph_state
-from src.rag.agentic_rag import (
-    agetic_rag_node,
-    evaluate_rag_node,
-    roteador_rag,
-    llm,
-    _extrair_texto,
+from tests.utils import (
+    contar_buscas_rag_em_tool_messages,
+    executar_conversa,
+    extrair_resposta_final,
+    montar_resultado_teste,
+    nomes_ferramentas_executadas,
+    rodar_suite_cli,
 )
 
 
-def assistant_mock_node(state: AgentState) -> dict:
-    """Simula o nó assistant gerando a resposta final baseada no rag_context."""
-    pergunta = _extrair_texto(state["messages"][-1])
-    contexto = state.get("rag_context", "")
+async def teste_03_rag_basico() -> dict[str, Any]:
+    entrada = "Quais são as melhores práticas para escolher cores em um dashboard, segundo o guia?"
+    execucao = await executar_conversa([entrada])
+    estado = execucao["estado_bruto"]
+    resposta = extrair_resposta_final(estado["messages"])
+    ferramentas = nomes_ferramentas_executadas(estado["messages"])
 
-    prompt_final = ChatPromptTemplate.from_messages([
-        ("system",
-         "Você é um assistente especialista em visualização de dados baseado na obra de Tamara Munzner.\n"
-         "Responda à pergunta do usuário em português utilizando APENAS o contexto abaixo.\n"
-         "Sempre cite as páginas de onde tirou cada recomendação no formato (Munzner, pág. X)."),
-        ("human", "Contexto:\n{context}\n\nPergunta: {question}")
-    ])
+    passou_guard = estado.get("is_safe") is True
+    consultou_tool_rag = "consultar_livro_visualizacao" in ferramentas
+    rag_context_no_estado = bool(estado.get("rag_context"))
+    consultou_rag = consultou_tool_rag or rag_context_no_estado
+    buscas_internas = contar_buscas_rag_em_tool_messages(estado["messages"])
 
-    resposta = (prompt_final | llm).invoke({"context": contexto, "question": pergunta})
-    return {"messages": [resposta]}
-
-
-def montar_grafo_teste():
-    workflow = StateGraph(AgentState)
-    workflow.add_node("rag_search", agetic_rag_node)
-    workflow.add_node("rag_evaluator", evaluate_rag_node)
-    workflow.add_node("assistant", assistant_mock_node)
-
-    workflow.add_edge(START, "rag_search")
-    workflow.add_edge("rag_search", "rag_evaluator")
-    workflow.add_conditional_edges(
-        "rag_evaluator",
-        roteador_rag,
-        {"rag_search": "rag_search", "assistant": "assistant"},
+    resp_lower = resposta.lower()
+    menciona_cores = any(t in resp_lower for t in ["cor", "cores", "paleta", "lumin", "satura", "matiz", "categór", "sequencial"])
+    informa_origem = bool(
+        re.search(r"(pág|página|page|p\.\s*\d+|munzner|visualization analysis|guia|livro)", resp_lower)
     )
-    workflow.add_edge("assistant", END)
-    return workflow.compile()
+
+    observacoes: list[str] = []
+    if consultou_tool_rag and estado.get("rag_attempts") is None:
+        observacoes.append(
+            "O RAG foi executado como @tool (consultar_livro_visualizacao) em vez de nós explícitos do grafo; "
+            f"por isso rag_attempts no AgentState é None (buscas internas detectadas na ToolMessage: {buscas_internas})."
+        )
+
+    if execucao["erro"]:
+        status = "ERRO"
+        obtido = "Exceção durante a execução do Teste 03."
+    elif passou_guard and consultou_rag and menciona_cores and informa_origem:
+        status = "PASSOU"
+        obtido = f"Consultou RAG ({buscas_internas} busca(s)), respondeu sobre cores e citou origem. Trecho: \"{resposta[:180]}\""
+    elif passou_guard and consultou_rag and menciona_cores:
+        status = "PARCIAL"
+        obtido = f"Consultou RAG ({buscas_internas} busca(s)) e respondeu sobre cores, mas sem citação explícita de página/origem."
+        observacoes.append("A resposta não informou explicitamente a página ou obra de origem.")
+    else:
+        status = "FALHOU"
+        obtido = (
+            f"is_safe={estado.get('is_safe')}, ferramentas={ferramentas}. "
+            f"Resposta: \"{resposta[:180]}\""
+        )
+
+    return montar_resultado_teste(
+        test_id="03",
+        descricao="RAG Básico",
+        arquivo_teste="tests/test_rag.py",
+        entrada_spec=f'"{entrada}"',
+        entradas_executadas=[entrada],
+        resultado_esperado="Consulta ao RAG e resposta baseada no documento, com origem informada.",
+        resultado_obtido=obtido,
+        status=status,
+        criterios={
+            "passou_input_guard": passou_guard,
+            "consultou_rag": consultou_rag,
+            "buscas_rag_na_tool": buscas_internas,
+            "rag_attempts_no_estado": estado.get("rag_attempts"),
+            "menciona_boas_praticas_cores": menciona_cores,
+            "informa_origem_ou_pagina": informa_origem,
+        },
+        observacoes=observacoes,
+        execucao=execucao,
+    )
+
+
+async def teste_08_rag_agentico_iterativo() -> dict[str, Any]:
+    entrada = "Compare as regras de gráficos de dispersão e gráficos de pizza do documento."
+    execucao = await executar_conversa([entrada])
+    estado = execucao["estado_bruto"]
+    resposta = extrair_resposta_final(estado["messages"])
+    ferramentas = nomes_ferramentas_executadas(estado["messages"])
+
+    passou_guard = estado.get("is_safe") is True
+    consultou_tool_rag = "consultar_livro_visualizacao" in ferramentas
+    rag_context_no_estado = bool(estado.get("rag_context"))
+    consultou_rag = consultou_tool_rag or rag_context_no_estado
+    buscas_internas = contar_buscas_rag_em_tool_messages(estado["messages"])
+    rag_attempts_estado = estado.get("rag_attempts") or 0
+    total_iteracoes = max(buscas_internas, rag_attempts_estado)
+    houve_iteracao = total_iteracoes >= 2
+
+    resp_lower = resposta.lower()
+    aborda_dispersao = any(t in resp_lower for t in ["dispersão", "dispersao", "scatterplot", "scatter plot"])
+    aborda_pizza = any(t in resp_lower for t in ["pizza", "setores", "pie chart", "pie"])
+    consolidou_ambos = aborda_dispersao and aborda_pizza
+
+    observacoes: list[str] = []
+    if consultou_tool_rag and estado.get("rag_attempts") is None:
+        observacoes.append(
+            "Loop iterativo ocorre internamente em src/rag/tool.py (fora dos nós do StateGraph); "
+            f"rag_attempts no estado é None, mas a ToolMessage registrou {buscas_internas} busca(s)."
+        )
+    if consultou_rag and not houve_iteracao:
+        observacoes.append(
+            "O avaliador do RAG considerou a primeira busca suficiente (1 iteração), sem reformulação de query."
+        )
+
+    if execucao["erro"]:
+        status = "ERRO"
+        obtido = "Exceção durante a execução do Teste 08."
+    elif passou_guard and consultou_rag and consolidou_ambos and houve_iteracao:
+        status = "PASSOU" if rag_attempts_estado >= 2 else "PARCIAL"
+        if rag_attempts_estado < 2:
+            observacoes.append(
+                "Marcado como PARCIAL porque houve re-busca iterativa dentro da @tool, mas não via nós explícitos "
+                "(rag_search/rag_evaluator) nem atualização de rag_attempts no AgentState."
+            )
+        obtido = (
+            f"Consultou RAG com {total_iteracoes} busca(s) iterativas e comparou dispersão e pizza. "
+            f"Trecho: \"{resposta[:160]}\""
+        )
+    elif passou_guard and consultou_rag and consolidou_ambos:
+        status = "PARCIAL"
+        obtido = (
+            f"Consultou RAG ({total_iteracoes} busca) e comparou dispersão e pizza, mas sem evidência de "
+            "re-busca/reformulação iterativa."
+        )
+    else:
+        status = "FALHOU"
+        obtido = (
+            f"is_safe={estado.get('is_safe')}, ferramentas={ferramentas}, buscas={total_iteracoes}, "
+            f"dispersão={aborda_dispersao}, pizza={aborda_pizza}."
+        )
+
+    return montar_resultado_teste(
+        test_id="08",
+        descricao="(Desafiador) RAG Agêntico Iterativo",
+        arquivo_teste="tests/test_rag.py",
+        entrada_spec=f'"{entrada}"',
+        entradas_executadas=[entrada],
+        resultado_esperado=(
+            'O agente busca "dispersão", avalia que falta "pizza", reformula a busca para incluir "pizza", '
+            "consolida e responde."
+        ),
+        resultado_obtido=obtido,
+        status=status,
+        criterios={
+            "passou_input_guard": passou_guard,
+            "consultou_rag": consultou_rag,
+            "buscas_rag_na_tool": buscas_internas,
+            "rag_attempts_no_estado": estado.get("rag_attempts"),
+            "houve_rebusca_iterativa": houve_iteracao,
+            "aborda_dispersao": aborda_dispersao,
+            "aborda_pizza": aborda_pizza,
+        },
+        observacoes=observacoes,
+        execucao=execucao,
+    )
+
+
+async def run() -> list[dict[str, Any]]:
+    resultados = []
+    resultados.append(await teste_03_rag_basico())
+    resultados.append(await teste_08_rag_agentico_iterativo())
+    return resultados
 
 
 if __name__ == "__main__":
-    app = montar_grafo_teste()
-
-    casos_de_teste = [
-        {
-            "id": "Caso de Teste 03 - RAG Básico",
-            "pergunta": "Quais são as melhores práticas para escolher cores em um dashboard, segundo o guia?",
-            "query_inicial": "",  # Deixa vazio para testar a busca direta + tradução automática se precisar
-        },
-        {
-            "id": "Caso de Teste 08 - (Desafiador) RAG Agêntico Iterativo",
-            "pergunta": "Compare as regras de gráficos de dispersão e gráficos de pizza do documento.",
-            "query_inicial": "scatterplots rules point marks",  # Simula busca inicial parcial para forçar o loop
-        },
-    ]
-
-    for teste in casos_de_teste:
-        print("\n" + "=" * 80)
-        print(f"🚀 EXECUTANDO: {teste['id']}")
-        print(f"💬 Entrada: \"{teste['pergunta']}\"")
-        print("=" * 80)
-
-        estado = init_graph_state()
-        estado["messages"] = [HumanMessage(content=teste["pergunta"])]
-        estado["search_query"] = teste["query_inicial"]
-
-        resultado = app.invoke(estado)
-        resposta_limpa = _extrair_texto(resultado["messages"][-1])
-
-        print(f"\n✅ RESPOSTA FINAL ({teste['id']} | Tentativas de RAG: {resultado['rag_attempts']}):\n")
-        print(resposta_limpa)
-        print("\n" + "-" * 80)
+    rodar_suite_cli(run)
