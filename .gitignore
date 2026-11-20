@@ -1,13 +1,18 @@
 # Variáveis de ambiente e chaves de API
 .env
 
-# Cache do Python
+# Cache e ambientes Python
 __pycache__/
 *.py[cod]
 .venv/
 
-# Banco vetorial local e PDFs grandes (opcional: pergunte ao colega se ele quer o chroma_munzner no Git ou se vai rodar indexar_livro.py)
-!especificacao_ferramentas_mcp.pdf
+# Apps Streamlit gerados dinamicamente em tempo de execução
+apps_gerados/
 
-# Banco de dados do Chroma
-**/chroma.sqlite3
+# Uploads temporários de sessão e fixtures geradas pelos testes (mantém data/docs/)
+data/*
+!data/docs/
+
+# Arquivos temporários de sistema / IDE
+.DS_Store
+Thumbs.db

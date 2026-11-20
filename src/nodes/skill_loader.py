@@ -3,11 +3,10 @@ from src.schemas import AgentState
 
 SKILLS_DIR = Path(__file__).resolve().parents[2] / "src" / "skills"
 
-def carrega_skills_node(state: AgentState) -> dict:
-    """Lê o catálogo de skills e injeta a lista no estado"""
 
+def carrega_skills_node(state: AgentState) -> dict:
+    """Monta o catálogo de skills disponíveis no prompt de sistema para carregamento sob demanda."""
     linhas = []
-    nomes_carregados = []
 
     for skill_dir in sorted(SKILLS_DIR.iterdir()):
         skill_md = skill_dir / "SKILL.md"
@@ -21,8 +20,7 @@ def carrega_skills_node(state: AgentState) -> dict:
             if linha.startswith("description:"):
                 descricao = linha.replace("description:", "").strip()
                 break
-        linhas.append(f"{nome}: {descricao} -> {skill_md}")
-        nomes_carregados.append(nome)
+        linhas.append(f"- {nome}: {descricao} -> {skill_md}")
 
     available_skills = "\n".join(linhas)
-    return {"active_skills": nomes_carregados, "skill_catalog": available_skills}
+    return {"active_skills": [], "skill_catalog": available_skills}

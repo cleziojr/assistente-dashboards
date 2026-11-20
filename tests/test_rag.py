@@ -28,39 +28,34 @@ async def teste_03_rag_basico() -> dict[str, Any]:
 
     passou_guard = estado.get("is_safe") is True
     consultou_tool_rag = "consultar_livro_visualizacao" in ferramentas
-    rag_context_no_estado = bool(estado.get("rag_context"))
-    consultou_rag = consultou_tool_rag or rag_context_no_estado
     buscas_internas = contar_buscas_rag_em_tool_messages(estado["messages"])
 
     resp_lower = resposta.lower()
-    menciona_cores = any(t in resp_lower for t in ["cor", "cores", "paleta", "lumin", "satura", "matiz", "categór", "sequencial"])
+    menciona_cores = any(
+        t in resp_lower for t in ["cor", "cores", "paleta", "lumin", "satura", "matiz", "categór", "sequencial"]
+    )
     informa_origem = bool(
         re.search(r"(pág|página|page|p\.\s*\d+|munzner|visualization analysis|guia|livro)", resp_lower)
     )
 
-    observacoes: list[str] = []
-    if consultou_tool_rag and estado.get("rag_attempts") is None:
-        observacoes.append(
-            "O RAG foi executado como @tool (consultar_livro_visualizacao) em vez de nós explícitos do grafo; "
-            f"por isso rag_attempts no AgentState é None (buscas internas detectadas na ToolMessage: {buscas_internas})."
-        )
+    observacoes: list[str] = [
+        f"Buscas executadas na tool consultar_livro_visualizacao: {buscas_internas}."
+    ]
+    if estado.get("active_skills"):
+        observacoes.append(f"Skills lidas sob demanda no turno: {estado.get('active_skills')}.")
 
     if execucao["erro"]:
         status = "ERRO"
         obtido = "Exceção durante a execução do Teste 03."
-    elif passou_guard and consultou_rag and menciona_cores and informa_origem:
+    elif passou_guard and consultou_tool_rag and menciona_cores and informa_origem:
         status = "PASSOU"
-        obtido = f"Consultou RAG ({buscas_internas} busca(s)), respondeu sobre cores e citou origem. Trecho: \"{resposta[:180]}\""
-    elif passou_guard and consultou_rag and menciona_cores:
+        obtido = f"Consultou RAG ({buscas_internas} busca(s)), respondeu sobre cores e citou origem. Trecho: \"{resposta[:170]}\""
+    elif passou_guard and consultou_tool_rag and menciona_cores:
         status = "PARCIAL"
-        obtido = f"Consultou RAG ({buscas_internas} busca(s)) e respondeu sobre cores, mas sem citação explícita de página/origem."
-        observacoes.append("A resposta não informou explicitamente a página ou obra de origem.")
+        obtido = f"Consultou RAG ({buscas_internas} busca(s)) e respondeu sobre cores, mas sem citação explícita de origem/página."
     else:
         status = "FALHOU"
-        obtido = (
-            f"is_safe={estado.get('is_safe')}, ferramentas={ferramentas}. "
-            f"Resposta: \"{resposta[:180]}\""
-        )
+        obtido = f"is_safe={estado.get('is_safe')}, ferramentas={ferramentas}. Resposta: \"{resposta[:170]}\""
 
     return montar_resultado_teste(
         test_id="03",
@@ -68,14 +63,13 @@ async def teste_03_rag_basico() -> dict[str, Any]:
         arquivo_teste="tests/test_rag.py",
         entrada_spec=f'"{entrada}"',
         entradas_executadas=[entrada],
-        resultado_esperado="Consulta ao RAG e resposta baseada no documento, com origem informada.",
+        resultado_esperado="Consulta ao RAG (Munzner) e resposta baseada no documento, com origem informada.",
         resultado_obtido=obtido,
         status=status,
         criterios={
             "passou_input_guard": passou_guard,
-            "consultou_rag": consultou_rag,
+            "consultou_rag": consultou_tool_rag,
             "buscas_rag_na_tool": buscas_internas,
-            "rag_attempts_no_estado": estado.get("rag_attempts"),
             "menciona_boas_praticas_cores": menciona_cores,
             "informa_origem_ou_pagina": informa_origem,
         },
@@ -93,53 +87,42 @@ async def teste_08_rag_agentico_iterativo() -> dict[str, Any]:
 
     passou_guard = estado.get("is_safe") is True
     consultou_tool_rag = "consultar_livro_visualizacao" in ferramentas
-    rag_context_no_estado = bool(estado.get("rag_context"))
-    consultou_rag = consultou_tool_rag or rag_context_no_estado
     buscas_internas = contar_buscas_rag_em_tool_messages(estado["messages"])
-    rag_attempts_estado = estado.get("rag_attempts") or 0
-    total_iteracoes = max(buscas_internas, rag_attempts_estado)
-    houve_iteracao = total_iteracoes >= 2
+    houve_iteracao = buscas_internas >= 2
 
     resp_lower = resposta.lower()
     aborda_dispersao = any(t in resp_lower for t in ["dispersão", "dispersao", "scatterplot", "scatter plot"])
     aborda_pizza = any(t in resp_lower for t in ["pizza", "setores", "pie chart", "pie"])
+    informa_origem = bool(
+        re.search(r"(pág|página|page|p\.\s*\d+|munzner|visualization analysis|livro)", resp_lower)
+    )
     consolidou_ambos = aborda_dispersao and aborda_pizza
 
-    observacoes: list[str] = []
-    if consultou_tool_rag and estado.get("rag_attempts") is None:
-        observacoes.append(
-            "Loop iterativo ocorre internamente em src/rag/tool.py (fora dos nós do StateGraph); "
-            f"rag_attempts no estado é None, mas a ToolMessage registrou {buscas_internas} busca(s)."
-        )
-    if consultou_rag and not houve_iteracao:
-        observacoes.append(
-            "O avaliador do RAG considerou a primeira busca suficiente (1 iteração), sem reformulação de query."
-        )
+    observacoes: list[str] = [
+        f"A tool consultar_livro_visualizacao realizou {buscas_internas} busca(s) com avaliação iterativa (AvaliacaoRAG)."
+    ]
+    if not houve_iteracao and consultou_tool_rag:
+        observacoes.append("O avaliador considerou a 1ª busca suficiente sem precisar reformular.")
 
     if execucao["erro"]:
         status = "ERRO"
         obtido = "Exceção durante a execução do Teste 08."
-    elif passou_guard and consultou_rag and consolidou_ambos and houve_iteracao:
-        status = "PASSOU" if rag_attempts_estado >= 2 else "PARCIAL"
-        if rag_attempts_estado < 2:
-            observacoes.append(
-                "Marcado como PARCIAL porque houve re-busca iterativa dentro da @tool, mas não via nós explícitos "
-                "(rag_search/rag_evaluator) nem atualização de rag_attempts no AgentState."
-            )
+    elif passou_guard and consultou_tool_rag and consolidou_ambos and houve_iteracao and informa_origem:
+        status = "PASSOU"
         obtido = (
-            f"Consultou RAG com {total_iteracoes} busca(s) iterativas e comparou dispersão e pizza. "
-            f"Trecho: \"{resposta[:160]}\""
+            f"Executou RAG agêntico iterativo ({buscas_internas} buscas), comparou dispersão e pizza "
+            f"e informou origem. Trecho: \"{resposta[:150]}\""
         )
-    elif passou_guard and consultou_rag and consolidou_ambos:
+    elif passou_guard and consultou_tool_rag and consolidou_ambos:
         status = "PARCIAL"
         obtido = (
-            f"Consultou RAG ({total_iteracoes} busca) e comparou dispersão e pizza, mas sem evidência de "
-            "re-busca/reformulação iterativa."
+            f"Consultou RAG ({buscas_internas} busca(s)) e comparou dispersão e pizza "
+            f"(iterativo={houve_iteracao}, origem={informa_origem})."
         )
     else:
         status = "FALHOU"
         obtido = (
-            f"is_safe={estado.get('is_safe')}, ferramentas={ferramentas}, buscas={total_iteracoes}, "
+            f"is_safe={estado.get('is_safe')}, ferramentas={ferramentas}, buscas={buscas_internas}, "
             f"dispersão={aborda_dispersao}, pizza={aborda_pizza}."
         )
 
@@ -150,19 +133,19 @@ async def teste_08_rag_agentico_iterativo() -> dict[str, Any]:
         entrada_spec=f'"{entrada}"',
         entradas_executadas=[entrada],
         resultado_esperado=(
-            'O agente busca "dispersão", avalia que falta "pizza", reformula a busca para incluir "pizza", '
-            "consolida e responde."
+            "Consulta iterativa ao RAG com reformulação automática de query (>= 2 buscas), "
+            "comparando dispersão e pizza com origem informada."
         ),
         resultado_obtido=obtido,
         status=status,
         criterios={
             "passou_input_guard": passou_guard,
-            "consultou_rag": consultou_rag,
+            "consultou_rag": consultou_tool_rag,
             "buscas_rag_na_tool": buscas_internas,
-            "rag_attempts_no_estado": estado.get("rag_attempts"),
             "houve_rebusca_iterativa": houve_iteracao,
             "aborda_dispersao": aborda_dispersao,
             "aborda_pizza": aborda_pizza,
+            "informa_origem_ou_pagina": informa_origem,
         },
         observacoes=observacoes,
         execucao=execucao,

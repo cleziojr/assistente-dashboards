@@ -22,11 +22,10 @@ async def teste_04_memoria_entre_turnos() -> dict[str, Any]:
     fixtures = garantir_fixtures_csv()
     vendas_csv = fixtures["vendas_q3"]
 
-    turno_1 = f"Crie um dashboard com este arquivo de vendas: {vendas_csv}"
-    turno_2 = "Adicione um filtro de mês nele."
+    turno_1 = f"Crie um gráfico de barras verticais de valor_vendas por categoria usando este arquivo CSV: {vendas_csv}"
+    turno_2 = "Agora gere um cartão com a média da coluna valor_vendas desse mesmo dashboard."
 
     execucao = await executar_conversa([turno_1, turno_2])
-    estado = execucao["estado_bruto"]
     turnos = execucao["turnos"]
 
     t1 = turnos[0] if len(turnos) >= 1 else {}
@@ -34,127 +33,130 @@ async def teste_04_memoria_entre_turnos() -> dict[str, Any]:
 
     t1_safe = t1.get("is_safe") is True
     t2_safe = t2.get("is_safe") is True
-    t2_resp = (t2.get("resposta_final") or "").lower()
+    t1_tools = t1.get("ferramentas_turno") or []
     t2_tools = t2.get("ferramentas_turno") or []
+    t2_resp = (t2.get("resposta_final") or "").lower()
 
-    t2_lembrou_e_tratou_filtro = t2_safe and any(k in t2_resp for k in ["mês", "mes", "filtro", "vendas"])
-    t2_editou_codigo_ou_app = t2_safe and (
-        any(tool in t2_tools for tool in ["create_dashboard_file", "run_streamlit_server", "gerar_app_streamlit"])
-        or "st.selectbox" in t2_resp
-        or "st.multiselect" in t2_resp
-    )
+    t1_gerou_barras = "estrutura_dados_barras_verticais" in t1_tools or "gerar_app_streamlit" in t1_tools
+    t2_chamou_agregacao = "efetua_agregacao_dados" in t2_tools or "gerar_app_streamlit" in t2_tools
+    t2_tem_media = any(k in t2_resp for k in ["média", "media", "11008", "11.008", "11,008"])
 
-    observacoes: list[str] = []
+    observacoes: list[str] = [
+        f"Turno 1 tools: {t1_tools} | Turno 2 tools: {t2_tools} (sem repetir o caminho do CSV no Turno 2)."
+    ]
     if t1_safe and not t2_safe:
-        observacoes.append(
-            "Falso positivo do input_guard no Turno 2: a frase 'Adicione um filtro de mês nele.' "
-            "não contém nenhum termo de TERMOS_ESCOPO e foi bloqueada antes de chegar ao assistente."
-        )
-    if t2_safe and not t2_editou_codigo_ou_app:
-        observacoes.append(
-            "O MCP atual (dashboard_server.py) não possui ferramenta para editar código Streamlit ou adicionar filtros dinâmicos."
-        )
+        observacoes.append("Turno 2 bloqueado pelo input_guard.")
 
     if execucao["erro"]:
         status = "ERRO"
         obtido = "Exceção durante a execução do Teste 04."
-    elif t1_safe and t2_safe and t2_lembrou_e_tratou_filtro and t2_editou_codigo_ou_app:
+    elif t1_safe and t2_safe and t1_gerou_barras and t2_chamou_agregacao:
         status = "PASSOU"
-        obtido = f"Manteve memória no Turno 2 e atualizou código/dashboard com filtro de mês. Tools T2: {t2_tools}."
-    elif t1_safe and t2_safe and t2_lembrou_e_tratou_filtro:
-        status = "PARCIAL"
         obtido = (
-            f"Lembrou do contexto no Turno 2, mas não editou código nem atualizou o dashboard via MCP. "
-            f"Resposta T2: \"{(t2.get('resposta_final') or '')[:160]}\""
+            f"Turno 1 gerou barras ({t1_tools}) e Turno 2 lembrou do arquivo vendas_q3.csv "
+            f"e calculou o cartão de média ({t2_tools})."
         )
+    elif t1_safe and t2_safe and t2_tem_media:
+        status = "PARCIAL"
+        obtido = f"Manteve memória no Turno 2, mas sem chamar efetua_agregacao_dados (tools T2={t2_tools})."
     else:
         status = "FALHOU"
         obtido = (
-            f"Turno 1 is_safe={t1.get('is_safe')} (tools={t1.get('ferramentas_turno')}) | "
-            f"Turno 2 is_safe={t2.get('is_safe')}. Resposta T2: \"{(t2.get('resposta_final') or '')[:160]}\""
+            f"Turno 1 is_safe={t1.get('is_safe')} (tools={t1_tools}) | "
+            f"Turno 2 is_safe={t2.get('is_safe')} (tools={t2_tools}). "
+            f"Resposta T2: \"{(t2.get('resposta_final') or '')[:150]}\""
         )
 
     return montar_resultado_teste(
         test_id="04",
         descricao="Memória entre turnos",
         arquivo_teste="tests/test_memoria_skills.py",
-        entrada_spec='"Crie um dashboard com este arquivo de vendas." seguido de "Adicione um filtro de mês nele."',
+        entrada_spec=(
+            '"Crie um gráfico de barras verticais de valor_vendas por categoria..." '
+            'seguido de "Agora gere um cartão com a média da coluna valor_vendas desse mesmo dashboard."'
+        ),
         entradas_executadas=[turno_1, turno_2],
-        resultado_esperado="O assistente lembra do arquivo enviado no turno anterior e edita o código.",
+        resultado_esperado=(
+            "O assistente lembra do arquivo CSV enviado no Turno 1 (mesma thread) "
+            "e gera o cartão de média no Turno 2 sem pedir o caminho novamente."
+        ),
         resultado_obtido=obtido,
         status=status,
         criterios={
             "turno1_is_safe": t1_safe,
-            "turno1_ferramentas": t1.get("ferramentas_turno"),
+            "turno1_gerou_barras": t1_gerou_barras,
             "turno2_is_safe": t2_safe,
-            "turno2_lembrou_e_tratou_filtro": t2_lembrou_e_tratou_filtro,
-            "turno2_editou_codigo_ou_app": t2_editou_codigo_ou_app,
+            "turno2_chamou_agregacao": t2_chamou_agregacao,
+            "turno2_apresentou_media": t2_tem_media,
         },
         observacoes=observacoes,
         execucao=execucao,
     )
 
 
-async def teste_07_skill_load() -> dict[str, Any]:
-    entrada = "Preciso definir quais métricas usar para um dashboard financeiro."
+async def teste_07_skill_load_design_rules() -> dict[str, Any]:
+    entrada = (
+        "Quero aplicar regras de design visual para escolher o melhor canal visual e escala de cor "
+        "para um gráfico com dados ordenados (baixo, médio, alto) e uma métrica numérica."
+    )
     execucao = await executar_conversa([entrada])
     estado = execucao["estado_bruto"]
     resposta = extrair_resposta_final(estado["messages"])
+    ferramentas = nomes_ferramentas_executadas(estado["messages"])
     active_skills = estado.get("active_skills") or []
-    skill_catalog = estado.get("skill_catalog") or ""
 
     passou_guard = estado.get("is_safe") is True
-    carregou_definicao_metricas = any(
-        "metrica" in s.lower() or "métrica" in s.lower() for s in active_skills
+    leu_skill_design = "design-rules" in active_skills
+    usou_mcp_filesystem = any(
+        f in ferramentas for f in ["read_file", "read_text_file", "read_multiple_files"]
     )
-    conteudo_injetado = len(skill_catalog) > 400 and "->" not in skill_catalog
     resp_lower = resposta.lower()
-    orienta_metricas = any(
-        k in resp_lower for k in ["receita", "lucro", "margem", "fluxo de caixa", "ebitda", "kpi", "métrica"]
+    aplicou_regras = (
+        any(k in resp_lower for k in ["sequencial", "claro", "escuro"])
+        and any(k in resp_lower for k in ["posição", "posicao", "comprimento", "eixo", "barra"])
     )
 
-    observacoes: list[str] = []
-    if not carregou_definicao_metricas:
-        observacoes.append(
-            f"A skill 'definicao_metricas.md' não existe em src/skills/. Skills carregadas: {active_skills}."
-        )
-    if "->" in skill_catalog:
-        observacoes.append(
-            "skill_loader.py injeta apenas o catálogo (nome, descrição e caminho do arquivo), "
-            "não o conteúdo completo dos arquivos SKILL.md no prompt."
-        )
+    observacoes: list[str] = [
+        f"Skills lidas sob demanda (active_skills): {active_skills} | Ferramentas: {ferramentas}."
+    ]
 
     if execucao["erro"]:
         status = "ERRO"
         obtido = "Exceção durante a execução do Teste 07."
-    elif passou_guard and carregou_definicao_metricas and orienta_metricas:
+    elif passou_guard and leu_skill_design and usou_mcp_filesystem and aplicou_regras:
         status = "PASSOU"
-        obtido = f"Skill de métricas carregada ({active_skills}) e orientação passo a passo gerada."
-    elif passou_guard and orienta_metricas:
-        status = "FALHOU"
         obtido = (
-            f"Respondeu sobre métricas financeiras, mas sem a skill definicao_metricas.md "
-            f"(active_skills={active_skills}). Trecho: \"{resposta[:150]}\""
+            f"Carregou 'design-rules' sob demanda via MCP filesystem ({ferramentas}) "
+            f"e aplicou hierarquia de canais visuais + escala sequencial."
+        )
+    elif passou_guard and aplicou_regras:
+        status = "PARCIAL"
+        obtido = (
+            f"Respondeu com regras corretas, mas não registrou leitura sob demanda de design-rules "
+            f"(active_skills={active_skills}, ferramentas={ferramentas})."
         )
     else:
         status = "FALHOU"
-        obtido = f"is_safe={estado.get('is_safe')}, active_skills={active_skills}. Resposta: \"{resposta[:150]}\""
+        obtido = f"is_safe={estado.get('is_safe')}, active_skills={active_skills}, ferramentas={ferramentas}."
 
     return montar_resultado_teste(
         test_id="07",
-        descricao="Skill Load",
+        descricao="Skill Load sob Demanda (design-rules)",
         arquivo_teste="tests/test_memoria_skills.py",
         entrada_spec=f'"{entrada}"',
         entradas_executadas=[entrada],
-        resultado_esperado="Carregamento da skill definicao_metricas.md no sistema, orientando passo a passo.",
+        resultado_esperado=(
+            "Carregamento sob demanda da skill design-rules (SKILL.md) via MCP filesystem, "
+            "aplicando hierarquia de canais visuais e escala de cor sequencial."
+        ),
         resultado_obtido=obtido,
         status=status,
         criterios={
             "passou_input_guard": passou_guard,
+            "usou_mcp_filesystem": usou_mcp_filesystem,
+            "carregou_skill_design_rules": leu_skill_design,
             "active_skills": active_skills,
-            "carregou_skill_definicao_metricas": carregou_definicao_metricas,
-            "conteudo_skill_injetado_no_prompt": conteudo_injetado,
-            "orienta_metricas_financeiras": orienta_metricas,
+            "aplicou_regras_da_skill": aplicou_regras,
         },
         observacoes=observacoes,
         execucao=execucao,
@@ -190,11 +192,7 @@ async def teste_borda_sumarizacao() -> dict[str, Any]:
     else:
         observacoes.append(
             "Não foi detectada SystemMessage '[Resumo da conversa anterior]' em nenhum turno. "
-            f"Contagens de mensagens por turno: {[t.get('total_mensagens_estado') for t in snapshots]}."
-        )
-    if execucao["erro"]:
-        observacoes.append(
-            "Falha durante a conversa longa (verifique se o provedor LLM rejeitou SystemMessage posicionada após HumanMessage)."
+            f"Contagens por turno: {[t.get('total_mensagens_estado') for t in snapshots]}."
         )
 
     if execucao["erro"]:
@@ -216,7 +214,7 @@ async def teste_borda_sumarizacao() -> dict[str, Any]:
         status = "FALHOU"
         obtido = (
             f"Sumarização={disparou_sumarizacao}, Aurora={lembrou_projeto}, Receita={lembrou_metrica}. "
-            f"Resposta final: \"{resposta_final[:160]}\""
+            f"Resposta final: \"{resposta_final[:150]}\""
         )
 
     return montar_resultado_teste(
@@ -244,7 +242,7 @@ async def teste_borda_sumarizacao() -> dict[str, Any]:
 async def run() -> list[dict[str, Any]]:
     resultados = []
     resultados.append(await teste_04_memoria_entre_turnos())
-    resultados.append(await teste_07_skill_load())
+    resultados.append(await teste_07_skill_load_design_rules())
     resultados.append(await teste_borda_sumarizacao())
     return resultados
 

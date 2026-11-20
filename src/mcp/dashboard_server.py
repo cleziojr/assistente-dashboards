@@ -45,14 +45,33 @@ def encontrar_porta_livre() -> int:
         return s.getsockname()[1]
 
 
+DIRETORIOS_PROTEGIDOS = {"docs", "test_fixtures"}
+
+
 def limpar_sessoes_expiradas():
+    if not DATA_DIRETORIO.exists():
+        return
     agora = time.time()
     for subdir in DATA_DIRETORIO.iterdir():
-        if subdir.is_dir() and agora - subdir.stat().st_mtime > TEMPO_EXPIRACAO_SEGUNDOS:
+        if (
+            subdir.is_dir()
+            and subdir.name not in DIRETORIOS_PROTEGIDOS
+            and agora - subdir.stat().st_mtime > TEMPO_EXPIRACAO_SEGUNDOS
+        ):
             shutil.rmtree(subdir, ignore_errors=True)
 
 
 MAX_CATEGORIAS_EIXO_X = 50
+
+
+def resolver_caminho_csv(caminho: str) -> Path:
+    """Resolve caminho absoluto ou relativo (incluindo caminhos relativos à pasta data/)."""
+    p = Path(caminho)
+    if not p.is_absolute():
+        candidato_data = (DATA_DIRETORIO / p).resolve()
+        if candidato_data.exists():
+            return candidato_data
+    return p.resolve()
 
 
 def valida_caminho_arquivo(caminho_arquivo: Path) -> str | None:
@@ -84,7 +103,7 @@ def upload_csv(file_path: str) -> dict:
     """Valida um arquivo CSV e retorna um resumo das colunas"""
 
     limpar_sessoes_expiradas()
-    file_path_object = Path(file_path).resolve()
+    file_path_object = resolver_caminho_csv(file_path)
 
     erro_caminho = valida_caminho_arquivo(file_path_object)
     if erro_caminho:
@@ -122,7 +141,7 @@ def efetua_agregacao_dados(csv_path: str, coluna: str, agregacao: str = None) ->
     """Agrega dados de uma coluna específica de um arquivo CSV. As operações suportadas são: total, média, contagem, máximo e mínimo"""
 
     limpar_sessoes_expiradas()
-    file_path_object = Path(csv_path).resolve()
+    file_path_object = resolver_caminho_csv(csv_path)
 
     erro_caminho = valida_caminho_arquivo(file_path_object)
     if erro_caminho:
@@ -167,7 +186,7 @@ def estrutura_dados_barras_verticais(csv_path: str, eixo_x: str, eixo_y: str) ->
     """Estrutura os dados de um arquivo CSV para gerar um gráfico de barras verticais"""
 
     limpar_sessoes_expiradas()
-    file_path_object = Path(csv_path).resolve()
+    file_path_object = resolver_caminho_csv(csv_path)
 
     erro_caminho = valida_caminho_arquivo(file_path_object)
     if erro_caminho:
@@ -203,7 +222,7 @@ def estrutura_dados_barras_horizontais(csv_path: str, eixo_x: str, eixo_y: str) 
     """Estrutura os dados de um arquivo CSV para gerar um gráfico de barras horizontais"""
 
     limpar_sessoes_expiradas()
-    file_path_object = Path(csv_path).resolve()
+    file_path_object = resolver_caminho_csv(csv_path)
 
     erro_caminho = valida_caminho_arquivo(file_path_object)
     if erro_caminho:
@@ -329,8 +348,8 @@ def lanca_streamlit_destacado(script_path: Path, porta: int) -> str | None:
 def gerar_app_streamlit(
     csv_path: str,
     tipo_grafico: str,
-    eixo_x: str,
     eixo_y: str,
+    eixo_x: str = "",
     titulo: str = "Dashboard",
     agregacao: str = "total",
 ) -> dict:
@@ -343,19 +362,20 @@ def gerar_app_streamlit(
     if tipo_grafico not in tipos_validos:
         return {"ok": False, "error": f"tipo_grafico deve ser um de: {tipos_validos}"}
 
-    caminho = Path(csv_path).resolve()
+    caminho = resolver_caminho_csv(csv_path)
     erro_caminho = valida_caminho_arquivo(caminho)
     if erro_caminho:
         return {"ok": False, "error": erro_caminho}
     if not caminho.exists():
         return {"ok": False, "error": "Arquivo CSV não encontrado."}
 
+    caminho_str = str(caminho)
     if tipo_grafico == "barras_verticais":
-        resultado = estrutura_dados_barras_verticais(csv_path, eixo_x, eixo_y)
+        resultado = estrutura_dados_barras_verticais(caminho_str, eixo_x, eixo_y)
     elif tipo_grafico == "barras_horizontais":
-        resultado = estrutura_dados_barras_horizontais(csv_path, eixo_x, eixo_y)
+        resultado = estrutura_dados_barras_horizontais(caminho_str, eixo_x, eixo_y)
     else:
-        resultado = efetua_agregacao_dados(csv_path, eixo_y, agregacao)
+        resultado = efetua_agregacao_dados(caminho_str, eixo_y, agregacao)
 
     if not resultado.get("ok"):
         return resultado

@@ -33,11 +33,17 @@ if "upload_count" not in st.session_state:
 if "ultimo_csv" not in st.session_state:
     st.session_state.ultimo_csv = None
 
+DIRETORIOS_PROTEGIDOS = {"docs", "test_fixtures"}
+
 SESSION_DIR = DATA_ROOT / st.session_state.thread_id
 SESSION_DIR.mkdir(parents=True, exist_ok=True)
 
 for subdir in DATA_ROOT.iterdir():
-    if subdir.is_dir() and subdir.name != st.session_state.thread_id:
+    if (
+        subdir.is_dir()
+        and subdir.name != st.session_state.thread_id
+        and subdir.name not in DIRETORIOS_PROTEGIDOS
+    ):
         shutil.rmtree(subdir, ignore_errors=True)
 
 
@@ -153,9 +159,19 @@ if prompt:
         resposta_texto = ""
         ferramentas_chamadas = []
         tool_messages = []
-        skills_carregadas = resultado.get("active_skills", [])
+        mensagens_grafo = resultado.get("messages", [])
+        is_safe = resultado.get("is_safe", True)
+        skills_carregadas = resultado.get("active_skills", []) if is_safe else []
 
-        for msg in reversed(resultado["messages"]):
+        # Filtra apenas as mensagens produzidas no turno atual (após a última HumanMessage)
+        idx_ultima_humana = -1
+        for idx in range(len(mensagens_grafo) - 1, -1, -1):
+            if isinstance(mensagens_grafo[idx], HumanMessage):
+                idx_ultima_humana = idx
+                break
+        mensagens_turno = mensagens_grafo[idx_ultima_humana + 1:] if idx_ultima_humana >= 0 else mensagens_grafo
+
+        for msg in reversed(mensagens_turno):
             if isinstance(msg, AIMessage) and msg.content:
                 conteudo = msg.content
                 if isinstance(conteudo, str):
@@ -170,7 +186,7 @@ if prompt:
                     resposta_texto = str(conteudo)
                 break
 
-        for msg in resultado["messages"]:
+        for msg in mensagens_turno:
             if isinstance(msg, ToolMessage):
                 tool_messages.append(msg)
                 linha = f"ferramenta: {msg.name}\nresultado: {str(msg.content)[:300]}"

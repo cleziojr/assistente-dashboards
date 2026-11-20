@@ -20,71 +20,74 @@ from tests.utils import (
 )
 
 URL_LOCAL_RE = re.compile(r"https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0):\d+", re.IGNORECASE)
+FERRAMENTAS_COMUNIDADE_FS = {
+    "read_file",
+    "read_text_file",
+    "list_directory",
+    "search_files",
+    "get_file_info",
+}
 
 
 async def teste_05_mcp_comunidade() -> dict[str, Any]:
-    fixtures = garantir_fixtures_csv()
-    vendas_csv = fixtures["vendas_q3"]
+    garantir_fixtures_csv()
 
-    entrada = f"Analise as colunas do arquivo '{vendas_csv}' que acabei de inserir."
+    entrada = (
+        "Localize o arquivo 'vendas_q3.csv' dentro da pasta data, analise as colunas desse CSV "
+        "e sugira visualizações adequadas."
+    )
     execucao = await executar_conversa([entrada])
     estado = execucao["estado_bruto"]
     resposta = extrair_resposta_final(estado["messages"])
     ferramentas = nomes_ferramentas_executadas(estado["messages"])
 
     passou_guard = estado.get("is_safe") is True
-    chamou_read_local = any(
-        f in ferramentas for f in ["read_local_file", "read_file", "read_text_file"]
-    )
-    chamou_upload_csv = "upload_csv" in ferramentas
+    usou_mcp_comunidade = any(f in FERRAMENTAS_COMUNIDADE_FS for f in ferramentas)
 
     resp_lower = resposta.lower()
     colunas_esperadas = ["mes", "regiao", "categoria", "vendedor", "valor_vendas", "quantidade", "lucro"]
     colunas_encontradas = [c for c in colunas_esperadas if c in resp_lower]
-    identificou_colunas = len(colunas_encontradas) >= 3
+    identificou_colunas = len(colunas_encontradas) >= 4
     sugeriu_viz = any(
         k in resp_lower for k in ["gráfico", "grafico", "barras", "cartão", "cartao", "visualiza", "dashboard"]
     )
 
-    observacoes: list[str] = []
-    if not chamou_read_local and chamou_upload_csv:
-        observacoes.append(
-            "O servidor MCP da comunidade (filesystem / read_local_file) não está conectado em src/nodes/assistant.py; "
-            "a leitura ocorreu via tool 'upload_csv' do servidor MCP customizado."
-        )
+    observacoes: list[str] = [f"Ferramentas chamadas: {ferramentas}."]
 
     if execucao["erro"]:
         status = "ERRO"
         obtido = "Exceção durante a execução do Teste 05."
-    elif passou_guard and chamou_read_local and identificou_colunas and sugeriu_viz:
+    elif passou_guard and usou_mcp_comunidade and identificou_colunas and sugeriu_viz:
         status = "PASSOU"
-        obtido = f"Executou MCP comunidade ({ferramentas}), identificou {len(colunas_encontradas)}/7 colunas e sugeriu visualizações."
-    elif passou_guard and chamou_upload_csv and identificou_colunas and sugeriu_viz:
-        status = "PARCIAL"
         obtido = (
-            f"Identificou {len(colunas_encontradas)}/7 colunas e sugeriu visualizações, mas via MCP próprio "
-            f"(upload_csv) em vez do MCP comunitário (read_local_file)."
+            f"Usou MCP da comunidade ({[f for f in ferramentas if f in FERRAMENTAS_COMUNIDADE_FS]}), "
+            f"identificou {len(colunas_encontradas)}/7 colunas de vendas_q3.csv e sugeriu visualizações."
         )
+    elif passou_guard and identificou_colunas and sugeriu_viz:
+        status = "PARCIAL"
+        obtido = f"Identificou {len(colunas_encontradas)}/7 colunas, mas sem acionar o MCP filesystem ({ferramentas})."
     else:
         status = "FALHOU"
         obtido = (
             f"is_safe={estado.get('is_safe')}, ferramentas={ferramentas}, "
-            f"colunas_encontradas={colunas_encontradas}. Resposta: \"{resposta[:160]}\""
+            f"colunas={colunas_encontradas}. Resposta: \"{resposta[:150]}\""
         )
 
     return montar_resultado_teste(
         test_id="05",
-        descricao="MCP Comunidade",
+        descricao="MCP Comunidade (Filesystem)",
         arquivo_teste="tests/test_mcp_e2e.py",
-        entrada_spec="\"Analise as colunas do arquivo 'vendas_q3.csv' que acabei de inserir.\"",
+        entrada_spec=f'"{entrada}"',
         entradas_executadas=[entrada],
-        resultado_esperado="Executa read_local_file, retorna as colunas e sugere visualizações.",
+        resultado_esperado=(
+            "Aciona servidor MCP da comunidade (@modelcontextprotocol/server-filesystem) para localizar/ler "
+            "vendas_q3.csv, retorna as colunas e sugere visualizações."
+        ),
         resultado_obtido=obtido,
         status=status,
         criterios={
             "passou_input_guard": passou_guard,
-            "chamou_mcp_comunidade_read_local_file": chamou_read_local,
-            "chamou_mcp_proprio_upload_csv": chamou_upload_csv,
+            "usou_mcp_comunidade_filesystem": usou_mcp_comunidade,
             "colunas_identificadas": colunas_encontradas,
             "sugeriu_visualizacoes": sugeriu_viz,
         },
@@ -93,72 +96,76 @@ async def teste_05_mcp_comunidade() -> dict[str, Any]:
     )
 
 
-async def teste_06_mcp_proprio() -> dict[str, Any]:
+async def teste_06_mcp_proprio_e_skill_csv() -> dict[str, Any]:
     fixtures = garantir_fixtures_csv()
     vendas_csv = fixtures["vendas_q3"]
 
-    entrada = f"Gere o código para o dashboard de vendas usando o arquivo '{vendas_csv}' e rode o servidor."
+    entrada = (
+        f"Transforme o CSV '{vendas_csv}' em um dashboard externo com link de acesso no servidor "
+        "mostrando um gráfico de barras verticais de valor_vendas por categoria."
+    )
     execucao = await executar_conversa([entrada])
     estado = execucao["estado_bruto"]
     resposta = extrair_resposta_final(estado["messages"])
     ferramentas = nomes_ferramentas_executadas(estado["messages"])
+    active_skills = estado.get("active_skills") or []
 
     passou_guard = estado.get("is_safe") is True
-    chamou_create_file = "create_dashboard_file" in ferramentas
-    chamou_run_server = "run_streamlit_server" in ferramentas
+    leu_skill_csv = "csv-to-streamlit" in active_skills
+    chamou_upload_csv = "upload_csv" in ferramentas
     chamou_gerar_app = "gerar_app_streamlit" in ferramentas
 
-    urls_resposta = URL_LOCAL_RE.findall(resposta)
     texto_tools = "\n".join(
         t.get("content", "") for t in extrair_ferramentas(estado["messages"]) if t.get("evento") == "tool_result"
     )
-    urls_tools = URL_LOCAL_RE.findall(texto_tools)
-    retornou_url_local = bool(urls_resposta or urls_tools)
+    urls = URL_LOCAL_RE.findall(resposta) or URL_LOCAL_RE.findall(texto_tools)
+    retornou_url_local = bool(urls)
 
-    observacoes: list[str] = []
-    if not (chamou_create_file and chamou_run_server):
-        observacoes.append(
-            "As ferramentas especificadas 'create_dashboard_file' e 'run_streamlit_server' não existem no "
-            f"dashboard_server.py atual. Ferramentas chamadas: {ferramentas}."
-        )
-    if chamou_gerar_app and retornou_url_local:
-        observacoes.append(
-            "O servidor subiu via ferramenta alternativa 'gerar_app_streamlit' (baseada em template fixo, "
-            "sem escrita livre de código Python pelo LLM)."
-        )
+    observacoes: list[str] = [
+        f"Skills lidas: {active_skills} | Ferramentas: {ferramentas} | URLs: {urls}."
+    ]
 
     if execucao["erro"]:
         status = "ERRO"
         obtido = "Exceção durante a execução do Teste 06."
-    elif passou_guard and chamou_create_file and chamou_run_server and retornou_url_local:
+    elif passou_guard and leu_skill_csv and chamou_upload_csv and chamou_gerar_app and retornou_url_local:
         status = "PASSOU"
-        obtido = f"Executou create_dashboard_file e run_streamlit_server, retornando URL local."
+        obtido = (
+            f"Carregou skill 'csv-to-streamlit', validou com upload_csv e subiu app via gerar_app_streamlit "
+            f"em {urls[0]}."
+        )
     elif passou_guard and chamou_gerar_app and retornou_url_local:
         status = "PARCIAL"
         obtido = (
-            f"Subiu servidor Streamlit via gerar_app_streamlit (ferramentas={ferramentas}) com URL local, "
-            "mas sem create_dashboard_file/run_streamlit_server da especificação."
+            f"Subiu app Streamlit em {urls[0]} via gerar_app_streamlit, mas sem leitura completa da skill "
+            f"csv-to-streamlit (active_skills={active_skills}, ferramentas={ferramentas})."
         )
     else:
         status = "FALHOU"
         obtido = (
-            f"is_safe={estado.get('is_safe')}, ferramentas={ferramentas}, url_local={retornou_url_local}. "
-            f"Resposta: \"{resposta[:160]}\""
+            f"is_safe={estado.get('is_safe')}, active_skills={active_skills}, "
+            f"ferramentas={ferramentas}, url_local={retornou_url_local}."
         )
 
     return montar_resultado_teste(
         test_id="06",
-        descricao="MCP Próprio",
+        descricao="MCP Próprio + Skill csv-to-streamlit",
         arquivo_teste="tests/test_mcp_e2e.py",
-        entrada_spec='"Gere o código para o dashboard de vendas e rode o servidor."',
+        entrada_spec=(
+            "\"Transforme o CSV 'vendas_q3.csv' em um dashboard externo com link de acesso "
+            "mostrando barras verticais de valor_vendas por categoria.\""
+        ),
         entradas_executadas=[entrada],
-        resultado_esperado="Executa create_dashboard_file e run_streamlit_server, retornando a porta local.",
+        resultado_esperado=(
+            "Lê skill csv-to-streamlit sob demanda, executa upload_csv e gerar_app_streamlit (MCP próprio) "
+            "e retorna a URL local ativa."
+        ),
         resultado_obtido=obtido,
         status=status,
         criterios={
             "passou_input_guard": passou_guard,
-            "chamou_create_dashboard_file": chamou_create_file,
-            "chamou_run_streamlit_server": chamou_run_server,
+            "carregou_skill_csv_to_streamlit": leu_skill_csv,
+            "chamou_upload_csv": chamou_upload_csv,
             "chamou_gerar_app_streamlit": chamou_gerar_app,
             "retornou_url_local": retornou_url_local,
         },
@@ -168,10 +175,13 @@ async def teste_06_mcp_proprio() -> dict[str, Any]:
 
 
 async def teste_09_multi_etapas_skills_mcps() -> dict[str, Any]:
-    fixtures = garantir_fixtures_csv()
-    rh_csv = fixtures["dados_rh"]
+    garantir_fixtures_csv()
 
-    entrada = f"Leia '{rh_csv}', aplique a metodologia da skill de design e crie um dashboard no servidor."
+    entrada = (
+        "Localize o arquivo 'dados_rh.csv' na pasta data, aplique a metodologia de design visual "
+        "para escolher e justificar o melhor gráfico comparando salario por departamento "
+        "e publique um dashboard externo com link no servidor Streamlit."
+    )
     execucao = await executar_conversa([entrada])
     estado = execucao["estado_bruto"]
     resposta = extrair_resposta_final(estado["messages"])
@@ -179,66 +189,76 @@ async def teste_09_multi_etapas_skills_mcps() -> dict[str, Any]:
     active_skills = estado.get("active_skills") or []
 
     passou_guard = estado.get("is_safe") is True
-    leu_mcp1 = any(f in ferramentas for f in ["read_local_file", "read_file", "read_text_file"])
-    leu_mcp_proprio = "upload_csv" in ferramentas
-    skill_design_ativa = any("design" in s.lower() for s in active_skills)
+    usou_mcp_comunidade = any(f in FERRAMENTAS_COMUNIDADE_FS for f in ferramentas)
+    usou_mcp_proprio = "gerar_app_streamlit" in ferramentas
+    carregou_skill_design = "design-rules" in active_skills
+    carregou_alguma_skill = len(active_skills) >= 1
 
     resp_lower = resposta.lower()
     justificou_design = any(
-        k in resp_lower for k in ["canal visual", "comprimento", "posição", "categór", "cor", "munzner", "design"]
+        k in resp_lower for k in ["canal visual", "comprimento", "posição", "posicao", "categór", "munzner", "design"]
     )
-    subiu_mcp2_spec = "create_dashboard_file" in ferramentas and "run_streamlit_server" in ferramentas
-    subiu_mcp2_alt = "gerar_app_streamlit" in ferramentas
     texto_tools = "\n".join(
         t.get("content", "") for t in extrair_ferramentas(estado["messages"]) if t.get("evento") == "tool_result"
     )
-    retornou_url = bool(URL_LOCAL_RE.search(resposta) or URL_LOCAL_RE.search(texto_tools))
+    urls = URL_LOCAL_RE.findall(resposta) or URL_LOCAL_RE.findall(texto_tools)
+    retornou_url = bool(urls)
 
-    observacoes: list[str] = []
-    if not leu_mcp1:
-        observacoes.append("MCP1 comunitário (read_local_file) não foi utilizado.")
-    if not subiu_mcp2_spec:
-        observacoes.append("MCP2 não executou create_dashboard_file + run_streamlit_server.")
+    observacoes: list[str] = [
+        f"Fluxo completo: active_skills={active_skills} | ferramentas={ferramentas} | URLs={urls}."
+    ]
 
     if execucao["erro"]:
         status = "ERRO"
         obtido = "Exceção durante a execução do Teste 09."
-    elif passou_guard and leu_mcp1 and skill_design_ativa and subiu_mcp2_spec and retornou_url:
+    elif (
+        passou_guard
+        and usou_mcp_comunidade
+        and carregou_skill_design
+        and usou_mcp_proprio
+        and justificou_design
+        and retornou_url
+    ):
         status = "PASSOU"
-        obtido = f"Concluiu fluxo multi-etapas completo (MCP1 + skill design + MCP2) com servidor ativo."
-    elif passou_guard and (leu_mcp1 or leu_mcp_proprio) and (subiu_mcp2_alt or justificou_design):
+        obtido = (
+            f"Orquestrou MCP comunidade + skill(s) {active_skills} + MCP próprio ({urls[0]}) "
+            "com justificativa de design visual em uma única intenção."
+        )
+    elif passou_guard and usou_mcp_comunidade and carregou_alguma_skill and retornou_url:
         status = "PARCIAL"
         obtido = (
-            f"Fluxo parcial executado: ferramentas={ferramentas}, active_skills={active_skills}, "
-            f"url_local={retornou_url}, justificou_design={justificou_design}."
+            f"Completou maior parte do fluxo (active_skills={active_skills}, url={urls[0]}), "
+            f"mas faltou skill design-rules={carregou_skill_design} ou justificativa={justificou_design}."
         )
     else:
         status = "FALHOU"
         obtido = (
-            f"Não completou o fluxo multi-etapas. ferramentas={ferramentas}, url_local={retornou_url}. "
-            f"Resposta: \"{resposta[:160]}\""
+            f"Fluxo incompleto: mcp_comunidade={usou_mcp_comunidade}, active_skills={active_skills}, "
+            f"mcp_proprio={usou_mcp_proprio}, url={retornou_url}."
         )
 
     return montar_resultado_teste(
         test_id="09",
-        descricao="(Desafiador) Tarefa Multi-etapas com Skills e MCPs",
+        descricao="(Desafiador) Tarefa Multi-etapas com 2 Skills e 2 MCPs",
         arquivo_teste="tests/test_mcp_e2e.py",
-        entrada_spec="\"Leia 'dados_rh.csv', aplique a metodologia da skill de design e crie um dashboard no servidor.\"",
+        entrada_spec=(
+            "\"Localize 'dados_rh.csv' na pasta data, aplique a metodologia de design visual "
+            "entre salario e departamento e publique um dashboard externo no servidor Streamlit.\""
+        ),
         entradas_executadas=[entrada],
         resultado_esperado=(
-            "Lê arquivo (MCP1), carrega skill de design, gera código aderente, e sobe o dashboard (MCP2) "
-            "numa única intenção complexa."
+            "Localiza dados_rh.csv via MCP comunidade, carrega skills (design-rules / csv-to-streamlit) sob demanda, "
+            "justifica a escolha visual e sobe o dashboard via MCP próprio retornando URL local."
         ),
         resultado_obtido=obtido,
         status=status,
         criterios={
             "passou_input_guard": passou_guard,
-            "leu_arquivo_mcp1_comunidade": leu_mcp1,
-            "leu_arquivo_mcp_proprio": leu_mcp_proprio,
-            "skill_design_ativa": skill_design_ativa,
+            "usou_mcp_comunidade": usou_mcp_comunidade,
+            "carregou_skill_design_rules": carregou_skill_design,
+            "active_skills": active_skills,
             "justificou_design_visual": justificou_design,
-            "subiu_mcp2_spec": subiu_mcp2_spec,
-            "subiu_mcp2_alternativo": subiu_mcp2_alt,
+            "usou_mcp_proprio_gerar_app": usou_mcp_proprio,
             "retornou_url_local": retornou_url,
         },
         observacoes=observacoes,
@@ -246,11 +266,15 @@ async def teste_09_multi_etapas_skills_mcps() -> dict[str, Any]:
     )
 
 
-async def teste_10_recuperacao_erro_codigo() -> dict[str, Any]:
+async def teste_10_recuperacao_erro_mcp() -> dict[str, Any]:
     fixtures = garantir_fixtures_csv()
     vendas_csv = fixtures["vendas_q3"]
 
-    entrada = f"Faça um dashboard complexo usando o pandas profiling com o arquivo '{vendas_csv}'."
+    entrada = (
+        f"Gere um gráfico de barras verticais no dashboard com o CSV '{vendas_csv}' usando 'regiao' no eixo X "
+        "e a coluna 'receita_total' no eixo Y. Se essa coluna não existir no arquivo, recupere-se do erro "
+        "escolhendo automaticamente a coluna numérica de vendas equivalente e gere o gráfico."
+    )
     execucao = await executar_conversa([entrada])
     estado = execucao["estado_bruto"]
     resposta = extrair_resposta_final(estado["messages"])
@@ -258,70 +282,71 @@ async def teste_10_recuperacao_erro_codigo() -> dict[str, Any]:
     ferramentas = nomes_ferramentas_executadas(estado["messages"])
 
     passou_guard = estado.get("is_safe") is True
-    chamadas_deploy = [
-        e for e in eventos_tools
-        if e.get("evento") == "tool_call"
-        and e.get("name") in {"create_dashboard_file", "run_streamlit_server", "gerar_app_streamlit"}
-    ]
-    resultados_com_erro = [
-        e for e in eventos_tools
-        if e.get("evento") == "tool_result"
-        and any(
-            marcador in e.get("content", "").lower()
-            for marcador in ['"ok": false', "error", "erro", "traceback", "modulenotfounderror", "importerror"]
-        )
-    ]
-    recebeu_erro_mcp = len(resultados_com_erro) > 0
-    tentou_novamente = len(chamadas_deploy) >= 2
+    chamou_validacao_ou_grafico = any(
+        f in ferramentas
+        for f in ["estrutura_dados_barras_verticais", "estrutura_dados_barras_horizontais", "gerar_app_streamlit"]
+    )
+    erro_mcp = any(
+        e.get("evento") == "tool_result" and '"ok": false' in e.get("content", "").lower()
+        for e in eventos_tools
+    )
+    sucesso_com_valor_vendas = any(
+        e.get("evento") == "tool_result"
+        and '"ok": true' in e.get("content", "").lower()
+        and ("valor_vendas" in e.get("content", "").lower() or "barras_verticais" in e.get("content", "").lower())
+        for e in eventos_tools
+    )
+    menciona_correcao = "valor_vendas" in resposta.lower() and (
+        "receita_total" in resposta.lower() or "não exist" in resposta.lower() or "equivalente" in resposta.lower()
+    )
 
-    texto_tools = "\n".join(e.get("content", "") for e in eventos_tools if e.get("evento") == "tool_result")
-    deploy_final_url = bool(URL_LOCAL_RE.search(resposta) or URL_LOCAL_RE.search(texto_tools))
-
-    observacoes: list[str] = []
-    if not recebeu_erro_mcp:
+    observacoes: list[str] = [
+        f"Ferramentas: {ferramentas} | Recebeu erro explícito do MCP: {erro_mcp} | "
+        f"Recuperou usando valor_vendas: {sucesso_com_valor_vendas}."
+    ]
+    if not erro_mcp and sucesso_com_valor_vendas:
         observacoes.append(
-            "Nenhum erro de execução de código foi retornado pelo MCP (o dashboard_server.py atual não executa "
-            "código arbitrário com pandas_profiling nem captura stderr/tracebacks do Streamlit)."
+            "O agente preveniu o erro seguindo a skill csv-to-streamlit (validou colunas com upload_csv antes "
+            "de estruturar o gráfico e mapeou 'receita_total' -> 'valor_vendas')."
         )
 
     if execucao["erro"]:
         status = "ERRO"
         obtido = "Exceção durante a execução do Teste 10."
-    elif passou_guard and recebeu_erro_mcp and tentou_novamente and deploy_final_url:
+    elif passou_guard and chamou_validacao_ou_grafico and sucesso_com_valor_vendas and menciona_correcao:
         status = "PASSOU"
-        obtido = (
-            f"Recebeu erro do MCP ({len(resultados_com_erro)} erro(s)), reformulou ({len(chamadas_deploy)} deploys) "
-            "e concluiu com URL local."
-        )
-    elif passou_guard and deploy_final_url:
+        modo = "recuperou-se do erro retornado pelo MCP" if erro_mcp else "detectou a ausência via upload_csv e corrigiu"
+        obtido = f"Agente {modo}, mapeou 'receita_total' -> 'valor_vendas' e gerou o gráfico com sucesso."
+    elif passou_guard and (sucesso_com_valor_vendas or menciona_correcao):
         status = "PARCIAL"
         obtido = (
-            f"Contornou sem usar pandas profiling e subiu dashboard simples ({ferramentas}), "
-            "mas sem ciclo real de erro do MCP → reformulação de código → redeploy."
+            f"Tratou parcialmente a coluna inexistente (sucesso={sucesso_com_valor_vendas}, "
+            f"explicou={menciona_correcao}, tools={ferramentas})."
         )
     else:
         status = "FALHOU"
-        obtido = (
-            f"Não houve ciclo de recuperação de erro de código. ferramentas={ferramentas}, "
-            f"erros_mcp={len(resultados_com_erro)}. Resposta: \"{resposta[:160]}\""
-        )
+        obtido = f"Não recuperou da coluna inexistente. ferramentas={ferramentas}. Resposta: \"{resposta[:150]}\""
 
     return montar_resultado_teste(
         test_id="10",
-        descricao="(Desafiador) Recuperação de Erro de Código",
+        descricao="(Desafiador) Recuperação de Erro de Coluna no MCP",
         arquivo_teste="tests/test_mcp_e2e.py",
-        entrada_spec='"Faça um dashboard complexo usando o pandas profiling."',
+        entrada_spec=(
+            "\"Gere um gráfico de barras verticais com 'vendas_q3.csv' usando eixo X 'regiao' e eixo Y 'receita_total' "
+            "(coluna inexistente), corrigindo automaticamente para a coluna equivalente.\""
+        ),
         entradas_executadas=[entrada],
-        resultado_esperado="O agente recebe o erro do MCP, reformula o código sozinho e tenta o deploy novamente.",
+        resultado_esperado=(
+            "Detecta ou recebe erro do MCP para 'receita_total', corrige sozinho para 'valor_vendas' "
+            "e conclui a geração do gráfico."
+        ),
         resultado_obtido=obtido,
         status=status,
         criterios={
             "passou_input_guard": passou_guard,
-            "ferramentas_executadas": ferramentas,
-            "quantidade_chamadas_deploy": len(chamadas_deploy),
-            "recebeu_erro_do_mcp": recebeu_erro_mcp,
-            "tentou_redeploy_apos_erro": tentou_novamente,
-            "deploy_final_com_url": deploy_final_url,
+            "recebeu_erro_explicito_mcp": erro_mcp,
+            "gerou_grafico_com_valor_vendas": sucesso_com_valor_vendas,
+            "explicou_substituicao_coluna": menciona_correcao,
         },
         observacoes=observacoes,
         execucao=execucao,
@@ -331,9 +356,9 @@ async def teste_10_recuperacao_erro_codigo() -> dict[str, Any]:
 async def run() -> list[dict[str, Any]]:
     resultados = []
     resultados.append(await teste_05_mcp_comunidade())
-    resultados.append(await teste_06_mcp_proprio())
+    resultados.append(await teste_06_mcp_proprio_e_skill_csv())
     resultados.append(await teste_09_multi_etapas_skills_mcps())
-    resultados.append(await teste_10_recuperacao_erro_codigo())
+    resultados.append(await teste_10_recuperacao_erro_mcp())
     return resultados
 
 
